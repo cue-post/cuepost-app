@@ -226,3 +226,9 @@ setInterval(async () => {
 }, 15000);
 
 app.listen(PORT, () => console.log('Cuepost running on port ' + PORT));
+// Serves TikTok's URL-verification file, e.g. /tiktokAbC123.txt
+app.get(/^\/(tiktok[A-Za-z0-9]+\.txt)$/, (req, res) => {
+  const f = path.join(__dirname, req.params[0]);
+  if (!fs.existsSync(f)) return res.status(404).send('not found');
+  res.type('text/plain').sendFile(f);
+});
