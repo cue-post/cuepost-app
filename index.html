@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuepost</title>
+<style>
+:root{--bg:#F7F6F2;--ink:#15171C;--muted:#5E636E;--card:#fff;--line:#E4E2DA;--acc:#4B35E8}
+@media (prefers-color-scheme:dark){:root{--bg:#121316;--ink:#F2F1ED;--muted:#A5A9B3;--card:#1C1E23;--line:#2C2F36;--acc:#8B7BFF}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5}
+main{max-width:520px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.02em}
+h2{font-size:18px;margin:26px 0 10px}
+p{margin:0 0 14px;color:var(--muted)}
+button{font:600 16px system-ui,sans-serif;border-radius:14px;border:0;padding:14px 16px;width:100%;margin-top:10px}
+.dark{background:var(--ink);color:var(--bg)}
+.acc{background:var(--acc);color:#fff}
+.out{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
+button:disabled{opacity:.5}
+.card{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px;flex-wrap:wrap}
+.num{width:22px;text-align:center;font-weight:700;color:var(--acc)}
+.grow{flex:1;min-width:140px}
+.name{font-weight:600;word-break:break-all}
+.sm{font-size:13px;color:var(--muted)}
+.card input{width:100%;margin-top:6px;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px}
+.ic{width:40px;padding:8px 0;margin:0;background:transparent;color:var(--ink);border:1px solid var(--line);font-size:18px}
+.top{display:flex;justify-content:space-between;align-items:center}
+.top button{width:auto;margin:0;padding:8px 12px;font-size:14px;background:transparent;color:var(--muted);border:1px solid var(--line)}
+.st{font-weight:600}
+.sent{color:#1B8A4B}.failed{color:#C0392B}
+#msg{min-height:22px;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<section id="login" hidden>
+  <h1>Cuepost</h1>
+  <p>Pick videos from your phone, set the order and time, and Cuepost sends them to your TikTok drafts.</p>
+  <p>Nothing is sent until you confirm. You can disconnect any time.</p>
+  <button class="dark" id="loginBtn">Continue with TikTok</button>
+  <p class="sm" style="margin-top:16px"><a href="https://cue-post.github.io/cuepost-site/terms.html">Terms</a> · <a href="https://cue-post.github.io/cuepost-site/privacy.html">Privacy</a></p>
+</section>
+
+<section id="app" hidden>
+  <div class="top"><h1>Your queue</h1><button id="logoutBtn">Log out</button></div>
+  <p>Choose videos, set a time for each, then confirm. Use the arrows to change the order.</p>
+  <div id="list"></div>
+  <input id="pick" type="file" accept="video/*" multiple hidden>
+  <button class="out" id="addBtn">Add from gallery</button>
+  <button class="out" id="schedBtn">Schedule queue</button>
+  <button class="acc" id="nowBtn">Post all now</button>
+  <p class="sm" style="margin-top:12px">By posting, you agree to TikTok's Music Usage Confirmation. Videos are uploaded to your TikTok drafts, and you finish posting in the TikTok app.</p>
+  <div id="msg"></div>
+  <h2>Sent to server</h2>
+  <div id="server"></div>
+</section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let items = []; // { file, when }
+const MAX = 64 * 1024 * 1024;
+
+function say(t) { $('#msg').textContent = t || ''; }
+
+async function boot() {
+  const me = await (await fetch('/api/me')).json();
+  $('#login').hidden = me.loggedIn;
+  $('#app').hidden = !me.loggedIn;
+  if (me.loggedIn) { render(); refresh(); setInterval(refresh, 15000); }
+}
+
+$('#loginBtn').onclick = () => { location.href = '/auth/tiktok'; };
+$('#logoutBtn').onclick = async () => {
+  if (!confirm('Log out and remove any queued videos from the server?')) return;
+  await fetch('/api/logout', { method: 'POST' });
+  location.reload();
+};
+$('#addBtn').onclick = () => $('#pick').click();
+$('#pick').onchange = e => {
+  for (const f of e.target.files) {
+    if (f.size > MAX) { say(f.name + ' is over 64 MB and was skipped.'); continue; }
+    items.push({ file: f, when: '' });
+  }
+  e.target.value = '';
+  render();
+};
+
+function render() {
+  const list = $('#list');
+  list.textContent = '';
+  if (!items.length) {
+    const p = document.createElement('p');
+    p.textContent = 'Nothing yet. Tap "Add from gallery".';
+    list.appendChild(p);
+  }
+  items.forEach((it, i) => {
+    const card = document.createElement('div'); card.className = 'card';
+    const n = document.createElement('div'); n.className = 'num'; n.textContent = i + 1;
+    const mid = document.createElement('div'); mid.className = 'grow';
+    const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = it.file.name;
+    const sz = document.createElement('div'); sz.className = 'sm'; sz.textContent = (it.file.size / 1048576).toFixed(1) + ' MB';
+    const t = document.createElement('input'); t.type = 'datetime-local'; t.value = it.when;
+    t.onchange = () => { it.when = t.value; };
+    mid.append(nm, sz, t);
+    const mk = (txt, label, fn) => {
+      const b = document.createElement('button'); b.className = 'ic'; b.textContent = txt;
+      b.setAttribute('aria-label', label); b.onclick = fn; return b;
+    };
+    card.append(n, mid,
+      mk('↑', 'Move up', () => { if (i > 0) { [items[i - 1], items[i]] = [items[i], items[i - 1]]; render(); } }),
+      mk('↓', 'Move down', () => { if (i < items.length - 1) { [items[i + 1], items[i]] = [items[i], items[i + 1]]; render(); } }),
+      mk('✕', 'Remove', () => { items.splice(i, 1); render(); }));
+    list.appendChild(card);
+  });
+}
+
+async function send(now) {
+  if (!items.length) return say('Add at least one video first.');
+  if (!now && items.some(it => !it.when)) return say('Set a time for every video, or use "Post all now".');
+  if (!confirm((now ? 'Post all now? ' : 'Schedule the queue? ') + items.length + ' video(s) will be sent to your TikTok account in this order.')) return;
+  const btns = document.querySelectorAll('button'); btns.forEach(b => b.disabled = true);
+  try {
+    for (let i = 0; i < items.length; i++) {
+      say('Uploading ' + (i + 1) + ' of ' + items.length + '...');
+      const fd = new FormData();
+      fd.append('video', items[i].file, items[i].file.name);
+      fd.append('name', items[i].file.name);
+      fd.append('position', i);
+      fd.append('scheduled_at', now ? Date.now() : new Date(items[i].when).getTime());
+      const r = await fetch('/api/posts', { method: 'POST', body: fd });
+      if (!r.ok) throw new Error('Upload ' + (i + 1) + ' failed');
+    }
+    items = [];
+    render();
+    say(now ? 'Sending to TikTok now. Check status below.' : 'Scheduled.');
+    refresh();
+  } catch (e) {
+    say('Error: ' + e.message);
+  } finally {
+    btns.forEach(b => b.disabled = false);
+  }
+}
+$('#schedBtn').onclick = () => send(false);
+$('#nowBtn').onclick = () => send(true);
+
+async function refresh() {
+  const r = await fetch('/api/posts');
+  if (!r.ok) return;
+  const list = await r.json();
+  const box = $('#server');
+  box.textContent = '';
+  if (!list.length) { const p = document.createElement('p'); p.textContent = 'No sent or scheduled videos yet.'; box.appendChild(p); return; }
+  list.forEach(p => {
+    const c = document.createElement('div'); c.className = 'card';
+    const mid = document.createElement('div'); mid.className = 'grow';
+    const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = p.name;
+    const when = document.createElement('div'); when.className = 'sm'; when.textContent = new Date(p.scheduled_at).toLocaleString();
+    const st = document.createElement('div'); st.className = 'st ' + p.status;
+    st.textContent = p.status + (p.error ? ': ' + p.error : '');
+    mid.append(nm, when, st);
+    c.appendChild(mid);
+    if (p.status === 'pending') {
+      const b = document.createElement('button'); b.className = 'ic'; b.textContent = '✕'; b.setAttribute('aria-label', 'Cancel');
+      b.onclick = async () => { await fetch('/api/posts/' + p.id, { method: 'DELETE' }); refresh(); };
+      c.appendChild(b);
+    }
+    box.appendChild(c);
+  });
+}
+
+boot();
+</script>
+</body>
+</html>
